@@ -1,0 +1,2208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MTG Proxy Print Maker — Scryfall & Moxfield Import</title>
+<style>
+  :root {
+    --card-w: 63mm;
+    --card-h: 88mm;
+    --gap: 3mm;
+    --page-w: 210mm;
+    --page-h: 297mm;
+    --grid-w: calc((var(--card-w) * 3) + (var(--gap) * 2));
+    --grid-h: calc((var(--card-h) * 3) + (var(--gap) * 2));
+    --grid-left: calc((var(--page-w) - var(--grid-w)) / 2);
+    --grid-top: calc((var(--page-h) - var(--grid-h)) / 2);
+    --ink: #111827;
+    --muted: #6b7280;
+    --line: #d1d5db;
+    --accent: #2563eb;
+    --card-radius: 3.2mm;
+  }
+
+  body.true-size {
+    --card-w: 63.5mm;
+    --card-h: 88.9mm;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    color: var(--ink);
+    background: #f3f4f6;
+  }
+
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(255, 255, 255, 0.96);
+    border-bottom: 1px solid #e5e7eb;
+    padding: 14px 18px;
+    box-shadow: 0 2px 18px rgba(0,0,0,0.06);
+  }
+
+  .toolbar h1 {
+    margin: 0 0 8px;
+    font-size: 18px;
+    line-height: 1.2;
+  }
+
+  .toolbar p {
+    margin: 0 0 12px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .controls {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  button, label.file-btn, select {
+    appearance: none;
+    border: 1px solid #d1d5db;
+    background: white;
+    color: var(--ink);
+    border-radius: 9px;
+    padding: 9px 12px;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  button.primary, label.file-btn {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: white;
+    font-weight: 650;
+  }
+
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    color: #374151;
+  }
+
+  input[type="checkbox"] { width: 16px; height: 16px; }
+  input[type="file"] { display: none; }
+
+  .workspace {
+    padding: 20px 0 40px;
+  }
+
+  .page {
+    width: var(--page-w);
+    height: var(--page-h);
+    margin: 0 auto 18px;
+    background: white;
+    position: relative;
+    box-shadow: 0 6px 22px rgba(0,0,0,0.13);
+    page-break-after: always;
+    break-after: page;
+    overflow: hidden;
+  }
+
+  .sheet-label {
+    position: absolute;
+    top: 5mm;
+    left: var(--grid-left);
+    right: var(--grid-left);
+    font-size: 8pt;
+    color: #9ca3af;
+    text-align: center;
+    user-select: none;
+  }
+
+  .grid {
+    position: absolute;
+    left: var(--grid-left);
+    top: var(--grid-top);
+    display: grid;
+    grid-template-columns: repeat(3, var(--card-w));
+    grid-template-rows: repeat(3, var(--card-h));
+    gap: var(--gap);
+  }
+
+  .slot {
+    width: var(--card-w);
+    height: var(--card-h);
+    border: 0.25mm dashed var(--line);
+    border-radius: var(--card-radius);
+    background: #fafafa;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: #9ca3af;
+    font-size: 9pt;
+    line-height: 1.25;
+    cursor: pointer;
+  }
+
+  .slot::before, .slot::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    z-index: 4;
+  }
+
+  .slot img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-position: var(--pos-x, 50%) var(--pos-y, 50%);
+    transform: scale(var(--zoom, 1));
+    transform-origin: center;
+    display: block;
+    z-index: 2;
+    background: white;
+    border-radius: inherit;
+  }
+
+  body.fit-cover .slot img { object-fit: cover; }
+  body.fit-contain .slot img { object-fit: contain; }
+
+  .slot .adjust {
+    position: absolute;
+    left: 1.5mm;
+    bottom: 1.5mm;
+    z-index: 6;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(17,24,39,0.82);
+    color: white;
+    padding: 1.7mm 2.5mm;
+    font-size: 7.5pt;
+    line-height: 1;
+    display: none;
+  }
+
+  .slot.filled:hover .adjust { display: block; }
+
+  .editor-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(17,24,39,0.68);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+  }
+
+  .editor-backdrop.open { display: flex; }
+
+  .editor-panel {
+    width: min(760px, 100%);
+    max-height: calc(100vh - 36px);
+    overflow: auto;
+    background: white;
+    border-radius: 16px;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.35);
+    padding: 18px;
+  }
+
+  .editor-panel h2 {
+    margin: 0 0 4px;
+    font-size: 19px;
+  }
+
+  .editor-subtitle {
+    margin: 0 0 16px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .editor-layout {
+    display: grid;
+    grid-template-columns: minmax(240px, 315px) 1fr;
+    gap: 22px;
+    align-items: start;
+  }
+
+  .editor-preview {
+    width: min(100%, 315px);
+    aspect-ratio: 63 / 88;
+    margin: 0 auto;
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--card-radius);
+    background:
+      linear-gradient(45deg, #e5e7eb 25%, transparent 25%),
+      linear-gradient(-45deg, #e5e7eb 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #e5e7eb 75%),
+      linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
+    background-size: 18px 18px;
+    background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+    border: 1px solid #cbd5e1;
+  }
+
+  .editor-preview img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-position: 50% 50%;
+    transform-origin: center;
+    background: white;
+    border-radius: inherit;
+    user-select: none;
+    pointer-events: none;
+  }
+
+  .editor-controls {
+    display: grid;
+    gap: 14px;
+  }
+
+  .editor-control label {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 6px;
+    font-size: 13px;
+    font-weight: 650;
+  }
+
+  .editor-control output {
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .editor-control input[type="range"] {
+    width: 100%;
+  }
+
+  .editor-control select {
+    width: 100%;
+    line-height: 1.2;
+  }
+
+  .editor-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 9px;
+    margin-top: 18px;
+  }
+
+  .editor-note {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #f3f4f6;
+    color: #4b5563;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  @media (max-width: 650px) {
+    .editor-layout { grid-template-columns: 1fr; }
+    .editor-preview { width: 250px; }
+  }
+
+  @media (hover: none) {
+    .slot.filled .adjust,
+    .slot.filled .remove { display: block; }
+  }
+
+  .slot.dragover {
+    outline: 1.2mm solid rgba(37,99,235,0.35);
+    background: #eff6ff;
+  }
+
+  .slot.filled {
+    border-style: solid;
+    border-color: #c7c7c7;
+    background: white;
+    color: transparent;
+  }
+
+  .slot .slot-text {
+    padding: 2mm;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .slot .remove {
+    position: absolute;
+    top: 1.5mm;
+    right: 1.5mm;
+    z-index: 5;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(17,24,39,0.75);
+    color: white;
+    width: 7mm;
+    height: 7mm;
+    padding: 0;
+    font-size: 10pt;
+    line-height: 7mm;
+    display: none;
+  }
+
+  .slot.filled:hover .remove { display: block; }
+
+  .drop-hint {
+    max-width: 210mm;
+    margin: 0 auto 14px;
+    color: #6b7280;
+    font-size: 13px;
+    padding: 0 10px;
+  }
+
+  .tiny { color: #6b7280; font-size: 12px; }
+
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+
+  .scryfall-search { margin-top:12px; padding:12px; border:1px solid #e5e7eb; border-radius:12px; background:#f9fafb; }
+  .scryfall-search-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .scryfall-search input[type="search"] { min-width:min(360px,100%); flex:1 1 280px; border:1px solid #d1d5db; border-radius:9px; padding:9px 11px; font:inherit; background:white; color:var(--ink); }
+  .scryfall-status { margin-top:8px; color:var(--muted); font-size:12px; min-height:1.4em; }
+  .scryfall-results { display:grid; grid-template-columns:repeat(auto-fill,minmax(132px,1fr)); gap:10px; margin-top:10px; }
+  .scryfall-result { min-width:0; padding:8px; border:1px solid #e5e7eb; border-radius:10px; background:white; }
+  .scryfall-result img { width:100%; aspect-ratio:63/88; display:block; object-fit:cover; border-radius:7px; background:#e5e7eb; }
+  .scryfall-result-name { margin-top:7px; font-size:12px; font-weight:700; line-height:1.25; min-height:2.5em; }
+  .scryfall-result-set { margin-top:3px; color:var(--muted); font-size:10px; text-transform:uppercase; }
+  .scryfall-result-actions { display:grid; gap:5px; margin-top:7px; }
+  .scryfall-result-actions button, .scryfall-result-actions a { display:block; width:100%; border:1px solid #d1d5db; border-radius:7px; padding:7px 6px; background:white; color:var(--ink); font:inherit; font-size:11px; text-decoration:none; text-align:center; cursor:pointer; }
+  .scryfall-result-actions button { background:var(--accent); border-color:var(--accent); color:white; font-weight:700; }
+  .scryfall-attribution { margin-top:8px; color:var(--muted); font-size:10px; line-height:1.35; }
+
+  .deck-import {
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    background: #f9fafb;
+  }
+
+  .deck-import h2 {
+    margin: 0 0 5px;
+    font-size: 15px;
+  }
+
+  .deck-import p {
+    margin: 0 0 9px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .deck-import textarea {
+    width: 100%;
+    min-height: 150px;
+    resize: vertical;
+    border: 1px solid #d1d5db;
+    border-radius: 9px;
+    padding: 10px 11px;
+    font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: var(--ink);
+    background: white;
+  }
+
+  .deck-import-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 9px;
+  }
+
+  .deck-import-options {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .deck-import-options label {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .deck-import-status {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 12px;
+    min-height: 1.4em;
+    white-space: pre-wrap;
+  }
+
+
+  .toolbar-toggle {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    justify-content: center;
+    padding: 7px;
+    background: rgba(243,244,246,0.96);
+    border-bottom: 1px solid #e5e7eb;
+  }
+
+  .toolbar-toggle button {
+    padding: 7px 14px;
+    font-weight: 700;
+  }
+
+  body.settings-collapsed .toolbar {
+    display: none;
+  }
+
+  .slot .printing {
+    position: absolute;
+    right: 1.5mm;
+    bottom: 1.5mm;
+    z-index: 6;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(17,24,39,0.82);
+    color: white;
+    padding: 1.7mm 2.5mm;
+    font-size: 7.5pt;
+    line-height: 1;
+    display: none;
+  }
+
+  .slot.filled:hover .printing { display: block; }
+
+  .slot.loading::after {
+    content: "Loading…";
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    display: grid;
+    place-items: center;
+    background: rgba(255,255,255,0.82);
+    color: var(--ink);
+    font-size: 9pt;
+    font-weight: 700;
+  }
+
+  .slot .dfc-badge {
+    position: absolute;
+    left: 50%;
+    top: 1.5mm;
+    transform: translateX(-50%);
+    z-index: 6;
+    border-radius: 999px;
+    background: rgba(37,99,235,0.9);
+    color: white;
+    padding: 1.2mm 2.2mm;
+    font-size: 7pt;
+    line-height: 1;
+    display: none;
+  }
+
+  .slot.double-faced .dfc-badge { display: block; }
+
+  .printing-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .printing-card {
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    padding: 8px;
+    background: white;
+  }
+
+  .printing-card img {
+    width: 100%;
+    aspect-ratio: 63 / 88;
+    object-fit: cover;
+    border-radius: 7px;
+    display: block;
+  }
+
+  .printing-card strong {
+    display: block;
+    font-size: 11px;
+    margin-top: 6px;
+    line-height: 1.25;
+  }
+
+  .printing-card small {
+    display: block;
+    color: var(--muted);
+    font-size: 9px;
+    margin: 3px 0 6px;
+  }
+
+  .printing-card button {
+    width: 100%;
+    font-size: 10px;
+    padding: 6px;
+  }
+
+  .dfc-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+  }
+
+  @media (hover: none) {
+    .slot.filled .printing { display: block; }
+  }
+
+  @media print {
+    html, body {
+      width: 210mm;
+      background: white !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .toolbar, .toolbar-toggle, .drop-hint, .remove, .adjust, .printing, .dfc-badge, .editor-backdrop, .scryfall-search, .deck-import, .printing-editor { display: none !important; }
+
+    .workspace { padding: 0; }
+
+    .page {
+      margin: 0;
+      box-shadow: none;
+      border: none;
+    }
+
+    .sheet-label { display: none; }
+
+    body.hide-empty .slot:not(.filled) {
+      border-color: transparent;
+      background: transparent;
+      color: transparent;
+    }
+
+    body.hide-empty .page.empty {
+      display: none !important;
+    }
+  }
+</style>
+</head>
+<body class="fit-cover hide-empty">
+  <div class="toolbar-toggle">
+    <button type="button" id="toggleSettingsButton">Hide settings</button>
+  </div>
+
+  <div class="toolbar">
+    <h1>MTG Proxy Print Maker — A4, 9 cards per page</h1>
+    <p>
+      A standalone A4 proxy-printing tool with direct Scryfall search and automatic Moxfield deck-list import. Upload multiple JPG, PNG or WebP card images to auto-fill the grid, or drag an image into any slot. Use <strong>Adjust crop</strong> on any loaded card to move, zoom or change its fit. The print frames now use rounded corners to match actual MTG cards more closely. Everything stays on your device. The on-screen preview uses fast low-resolution images; <strong>Download PDF</strong> fetches full-resolution art for every card and lets you tune contrast, saturation and intensity for print. Print at <strong>100% / Actual size</strong>; do not use “Fit to page”.
+    </p>
+    <div class="controls">
+      <label class="file-btn" for="bulkUpload">Upload card images</label>
+      <input id="bulkUpload" type="file" accept="image/*" multiple />
+      <button class="primary" onclick="window.print()">Print</button>
+      <button class="primary" id="downloadPdfButton">Download PDF</button>
+      <button onclick="addPage()">Add page</button>
+      <button onclick="clearAll()">Clear all</button>
+      <select id="fitMode" title="Image fit mode">
+        <option value="cover">Crop to fill slots</option>
+        <option value="contain">Fit whole image</option>
+      </select>
+      <select id="sizeMode" title="Printed card size">
+        <option value="insert">Sleeve insert: 63 × 88 mm</option>
+        <option value="true">True MTG size: 63.5 × 88.9 mm</option>
+      </select>
+      <label class="check"><input id="hideEmpty" type="checkbox" checked /> Hide empty slots when printing</label>
+    </div>
+
+    <div class="scryfall-search">
+      <div class="scryfall-search-row">
+        <input id="scryfallQuery" type="search" placeholder="Search Scryfall for a card, e.g. Sol Ring" autocomplete="off" />
+        <button type="button" class="primary" id="scryfallSearchButton">Search cards</button>
+        <button type="button" id="scryfallClearButton">Clear results</button>
+      </div>
+      <div class="scryfall-status" id="scryfallStatus" aria-live="polite"></div>
+      <div class="scryfall-results" id="scryfallResults"></div>
+      <div class="scryfall-attribution">Card data and images are provided by Scryfall. Magic: The Gathering is © Wizards of the Coast.</div>
+    </div>
+
+    <div class="deck-import">
+      <h2>Import a Moxfield deck list</h2>
+      <p>Paste a Moxfield text export such as <strong>1 Sol Ring (CMM) 396</strong>. Quantities, set codes and collector numbers are recognised automatically.</p>
+      <textarea id="deckListInput" placeholder="Paste your Moxfield deck list here...
+
+1 Sol Ring (CMM) 396
+1 Arcane Signet (ELD) 331
+1 Command Tower (CMM) 659"></textarea>
+      <div class="deck-import-options">
+        <label><input id="clearBeforeImport" type="checkbox" checked /> Clear existing cards first</label>
+        <label><input id="preferListedPrinting" type="checkbox" checked /> Use the listed set/printing where possible</label>
+      </div>
+      <div class="deck-import-actions">
+        <button type="button" class="primary" id="importDeckButton">Import deck list</button>
+        <button type="button" id="clearDeckTextButton">Clear text</button>
+      </div>
+      <div class="deck-import-status" id="deckImportStatus" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <div class="workspace" id="workspace">
+    <div class="drop-hint">
+      For paper inserts placed over bulk cards inside opaque sleeves, keep the default <strong>63 × 88 mm</strong>. For true card-size printing, choose <strong>63.5 × 88.9 mm</strong>. A 100-card Commander deck uses 12 A4 pages.
+    </div>
+  </div>
+
+
+  <div class="editor-backdrop printing-editor" id="printingEditor" aria-hidden="true">
+    <div class="editor-panel" role="dialog" aria-modal="true" aria-labelledby="printingEditorTitle">
+      <h2 id="printingEditorTitle">Choose card printing</h2>
+      <p class="editor-subtitle" id="printingEditorSubtitle">Loading available printings…</p>
+      <div class="dfc-actions" id="dfcActions"></div>
+      <div class="printing-grid" id="printingGrid"></div>
+      <div class="editor-actions">
+        <button type="button" id="printingEditorClose">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="editor-backdrop" id="cropEditor" aria-hidden="true">
+    <div class="editor-panel" role="dialog" aria-modal="true" aria-labelledby="editorTitle">
+      <h2 id="editorTitle">Adjust card image</h2>
+      <p class="editor-subtitle" id="editorSubtitle">Move and zoom the image until the card is aligned inside the print frame.</p>
+
+      <div class="editor-layout">
+        <div class="editor-preview" id="editorPreview">
+          <img id="editorImage" alt="Card crop preview" />
+        </div>
+
+        <div class="editor-controls">
+          <div class="editor-control">
+            <label for="cardFit">Image fit</label>
+            <select id="cardFit">
+              <option value="default">Use toolbar setting</option>
+              <option value="cover">Crop to fill frame</option>
+              <option value="contain">Fit whole image</option>
+            </select>
+          </div>
+
+          <div class="editor-control">
+            <label for="cropX">Horizontal alignment <output id="cropXValue">50%</output></label>
+            <input id="cropX" type="range" min="0" max="100" step="1" value="50" />
+          </div>
+
+          <div class="editor-control">
+            <label for="cropY">Vertical alignment <output id="cropYValue">50%</output></label>
+            <input id="cropY" type="range" min="0" max="100" step="1" value="50" />
+          </div>
+
+          <div class="editor-control">
+            <label for="cropZoom">Zoom <output id="cropZoomValue">100%</output></label>
+            <input id="cropZoom" type="range" min="0.5" max="3" step="0.01" value="1" />
+          </div>
+
+          <div class="editor-note">
+            Start with <strong>Crop to fill frame</strong>. Move the horizontal and vertical sliders to choose which part of the source image is visible. Use zoom when the image includes borders, black bars or extra background.
+          </div>
+        </div>
+      </div>
+
+      <div class="editor-actions">
+        <button type="button" id="editorReset">Reset</button>
+        <button type="button" id="editorCancel">Cancel</button>
+        <button type="button" class="primary" id="editorDone">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="editor-backdrop" id="pdfEditor" aria-hidden="true">
+    <div class="editor-panel" role="dialog" aria-modal="true" aria-labelledby="pdfEditorTitle">
+      <h2 id="pdfEditorTitle">Download printable PDF</h2>
+      <p class="editor-subtitle">Full-resolution images are fetched for every card and rendered into a print-ready A4 PDF. Adjust the sliders to tune the printed colours — the preview updates live.</p>
+
+      <div class="editor-layout">
+        <div class="editor-preview">
+          <img id="pdfPreviewImage" alt="PDF colour preview" style="object-fit: cover;" />
+        </div>
+
+        <div class="editor-controls">
+          <div class="editor-control">
+            <label for="pdfContrast">Contrast <output id="pdfContrastValue">100%</output></label>
+            <input id="pdfContrast" type="range" min="50" max="200" step="1" value="100" />
+          </div>
+
+          <div class="editor-control">
+            <label for="pdfSaturation">Saturation <output id="pdfSaturationValue">100%</output></label>
+            <input id="pdfSaturation" type="range" min="0" max="200" step="1" value="100" />
+          </div>
+
+          <div class="editor-control">
+            <label for="pdfBrightness">Intensity (brightness) <output id="pdfBrightnessValue">100%</output></label>
+            <input id="pdfBrightness" type="range" min="50" max="200" step="1" value="100" />
+          </div>
+
+          <div class="editor-control">
+            <label for="pdfQuality">Print resolution</label>
+            <select id="pdfQuality">
+              <option value="300" selected>300 DPI (recommended)</option>
+              <option value="450">450 DPI (larger file)</option>
+              <option value="600">600 DPI (largest file)</option>
+            </select>
+          </div>
+
+          <div class="editor-control">
+            <label for="pdfLayout">Cutting layout</label>
+            <select id="pdfLayout">
+              <option value="tight" selected>Guillotine: cards touching, shared cut lines</option>
+              <option value="spaced">Spaced: 3 mm gap between cards</option>
+            </select>
+          </div>
+
+          <div class="editor-control">
+            <label class="check"><input id="pdfCutLines" type="checkbox" checked /> Draw 1 pt black cut lines</label>
+            <select id="pdfCutStyle" style="margin-top:8px">
+              <option value="grid" selected>Full-page grid — lines run to the paper edge</option>
+              <option value="outline">Card outlines only</option>
+            </select>
+            <label class="check" style="margin-top:10px"><input id="pdfCompact" type="checkbox" checked /> Fill every sheet — skip empty slots</label>
+          </div>
+
+          <div class="editor-note">
+            <strong>Guillotine layout</strong> packs the 3 × 3 grid with no gaps, so each straight cut separates two cards at once — 4 cuts per sheet plus the outside trim. With <strong>full-page grid</strong> lines, every cut line continues across the white margins to the edge of the paper, so you can line the sheet up against the guillotine blade before you cut. Cards keep the exact size you chose in the toolbar. Home printers often print slightly dark and flat, so a small boost such as <strong>105–110% contrast and intensity</strong> usually compensates well. Print at <strong>100% / Actual size</strong>, never “Fit to page”.
+          </div>
+        </div>
+      </div>
+
+      <div class="deck-import-status" id="pdfStatus" aria-live="polite"></div>
+
+      <div class="editor-actions">
+        <button type="button" id="pdfReset">Reset adjustments</button>
+        <button type="button" id="pdfClose">Close</button>
+        <button type="button" class="primary" id="pdfGenerate">Download PDF</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const workspace = document.getElementById('workspace');
+  const bulkUpload = document.getElementById('bulkUpload');
+  const fitMode = document.getElementById('fitMode');
+  const sizeMode = document.getElementById('sizeMode');
+  const hideEmpty = document.getElementById('hideEmpty');
+  const cropEditor = document.getElementById('cropEditor');
+  const editorImage = document.getElementById('editorImage');
+  const editorSubtitle = document.getElementById('editorSubtitle');
+  const cardFit = document.getElementById('cardFit');
+  const cropX = document.getElementById('cropX');
+  const cropY = document.getElementById('cropY');
+  const cropZoom = document.getElementById('cropZoom');
+  const cropXValue = document.getElementById('cropXValue');
+  const cropYValue = document.getElementById('cropYValue');
+  const cropZoomValue = document.getElementById('cropZoomValue');
+  const editorReset = document.getElementById('editorReset');
+  const editorCancel = document.getElementById('editorCancel');
+  const editorDone = document.getElementById('editorDone');
+  const scryfallQuery = document.getElementById('scryfallQuery');
+  const scryfallSearchButton = document.getElementById('scryfallSearchButton');
+  const scryfallClearButton = document.getElementById('scryfallClearButton');
+  const scryfallStatus = document.getElementById('scryfallStatus');
+  const scryfallResults = document.getElementById('scryfallResults');
+  const deckListInput = document.getElementById('deckListInput');
+  const importDeckButton = document.getElementById('importDeckButton');
+  const clearDeckTextButton = document.getElementById('clearDeckTextButton');
+  const clearBeforeImport = document.getElementById('clearBeforeImport');
+  const preferListedPrinting = document.getElementById('preferListedPrinting');
+  const deckImportStatus = document.getElementById('deckImportStatus');
+  const toggleSettingsButton = document.getElementById('toggleSettingsButton');
+  const printingEditor = document.getElementById('printingEditor');
+  const printingEditorSubtitle = document.getElementById('printingEditorSubtitle');
+  const printingGrid = document.getElementById('printingGrid');
+  const dfcActions = document.getElementById('dfcActions');
+  const printingEditorClose = document.getElementById('printingEditorClose');
+
+  let pageCount = 0;
+  let printingSlot = null;
+  let scryfallAbortController = null;
+  let editingSlot = null;
+  let editorOriginal = null;
+
+  function addPage() {
+    pageCount += 1;
+    const page = document.createElement('section');
+    page.className = 'page empty';
+    page.dataset.page = pageCount;
+    page.innerHTML = `
+      <div class="sheet-label">Page ${pageCount} — A4 print at 100% / Actual size</div>
+      <div class="grid"></div>
+    `;
+    const grid = page.querySelector('.grid');
+    for (let i = 1; i <= 9; i++) {
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      slot.dataset.index = ((pageCount - 1) * 9) + i;
+      slot.innerHTML = `<span class="slot-text">Drop card<br>image here</span><span class="dfc-badge">Double-faced</span><button class="adjust" type="button" aria-label="Adjust image crop">Adjust crop</button><button class="printing" type="button" aria-label="Choose card printing">Printing</button><button class="remove" type="button" aria-label="Remove image">×</button>`;
+      setupSlot(slot);
+      grid.appendChild(slot);
+    }
+    workspace.appendChild(page);
+  }
+
+  function renumberPages() {
+    const pages = [...workspace.querySelectorAll('.page')];
+    pageCount = pages.length;
+
+    pages.forEach((page, pageIndex) => {
+      const pageNumber = pageIndex + 1;
+      page.dataset.page = pageNumber;
+
+      const label = page.querySelector('.sheet-label');
+      if (label) {
+        label.textContent = `Page ${pageNumber} — A4 print at 100% / Actual size`;
+      }
+
+      page.querySelectorAll('.slot').forEach((slot, slotIndex) => {
+        slot.dataset.index = (pageIndex * 9) + slotIndex + 1;
+      });
+    });
+  }
+
+  function setupSlot(slot) {
+    slot.addEventListener('click', (e) => {
+      if (e.target.classList.contains('remove') || e.target.classList.contains('adjust') || e.target.classList.contains('printing')) return;
+
+      if (slot.classList.contains('filled') && slot.cardData?.name) {
+        openPrintingEditor(slot);
+        return;
+      }
+
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = 'image/*';
+      picker.onchange = () => {
+        if (picker.files && picker.files[0]) setImage(slot, picker.files[0]);
+      };
+      picker.click();
+    });
+
+    slot.querySelector('.remove').addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeImage(slot);
+    });
+
+    slot.querySelector('.adjust').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openCropEditor(slot);
+    });
+
+    slot.querySelector('.printing').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openPrintingEditor(slot);
+    });
+
+    slot.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      slot.classList.add('dragover');
+    });
+
+    slot.addEventListener('dragleave', () => slot.classList.remove('dragover'));
+
+    slot.addEventListener('drop', (e) => {
+      e.preventDefault();
+      slot.classList.remove('dragover');
+      const file = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file && file.type.startsWith('image/')) setImage(slot, file);
+    });
+  }
+
+  function setImage(slot, file) {
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const existing = slot.querySelector('img');
+      if (existing) existing.remove();
+      const img = document.createElement('img');
+      img.src = event.target.result;
+      img.alt = file.name;
+      slot.dataset.posX = '50';
+      slot.dataset.posY = '50';
+      slot.dataset.zoom = '1';
+      slot.dataset.fit = 'default';
+      delete slot.dataset.hires;
+      slot.cardData = null;
+      slot.classList.remove('double-faced');
+      slot.prepend(img);
+      applyImageSettings(slot);
+      slot.classList.add('filled');
+      updatePageState(slot.closest('.page'));
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function removeImage(slot) {
+    const img = slot.querySelector('img');
+    if (img) img.remove();
+    delete slot.dataset.posX;
+    delete slot.dataset.posY;
+    delete slot.dataset.zoom;
+    delete slot.dataset.fit;
+    delete slot.dataset.hires;
+    slot.cardData = null;
+    slot.classList.remove('filled', 'double-faced', 'reserved', 'loading');
+    updatePageState(slot.closest('.page'));
+  }
+
+  function resolvedFit(slot) {
+    const localFit = slot?.dataset.fit || 'default';
+    return localFit === 'default' ? fitMode.value : localFit;
+  }
+
+  function applyImageSettings(slot) {
+    const img = slot?.querySelector('img');
+    if (!img) return;
+    const x = Number(slot.dataset.posX || 50);
+    const y = Number(slot.dataset.posY || 50);
+    const zoom = Number(slot.dataset.zoom || 1);
+    img.style.setProperty('--pos-x', `${x}%`);
+    img.style.setProperty('--pos-y', `${y}%`);
+    img.style.setProperty('--zoom', zoom);
+    img.style.objectFit = resolvedFit(slot);
+  }
+
+  function updateEditorPreview() {
+    if (!editingSlot) return;
+    const x = Number(cropX.value);
+    const y = Number(cropY.value);
+    const zoom = Number(cropZoom.value);
+    const fit = cardFit.value === 'default' ? fitMode.value : cardFit.value;
+
+    cropXValue.value = `${Math.round(x)}%`;
+    cropYValue.value = `${Math.round(y)}%`;
+    cropZoomValue.value = `${Math.round(zoom * 100)}%`;
+
+    editorImage.style.objectPosition = `${x}% ${y}%`;
+    editorImage.style.transform = `scale(${zoom})`;
+    editorImage.style.objectFit = fit;
+
+    editingSlot.dataset.posX = String(x);
+    editingSlot.dataset.posY = String(y);
+    editingSlot.dataset.zoom = String(zoom);
+    editingSlot.dataset.fit = cardFit.value;
+    applyImageSettings(editingSlot);
+  }
+
+  function openCropEditor(slot) {
+    const img = slot.querySelector('img');
+    if (!img) return;
+
+    editingSlot = slot;
+    editorOriginal = {
+      posX: slot.dataset.posX || '50',
+      posY: slot.dataset.posY || '50',
+      zoom: slot.dataset.zoom || '1',
+      fit: slot.dataset.fit || 'default'
+    };
+
+    editorImage.src = img.src;
+    editorSubtitle.textContent = img.alt ? `Adjusting: ${img.alt}` : 'Move and zoom the image until it is aligned inside the print frame.';
+    cropX.value = editorOriginal.posX;
+    cropY.value = editorOriginal.posY;
+    cropZoom.value = editorOriginal.zoom;
+    cardFit.value = editorOriginal.fit;
+    updateEditorPreview();
+
+    cropEditor.classList.add('open');
+    cropEditor.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeCropEditor(saveChanges) {
+    if (!editingSlot) return;
+
+    if (!saveChanges && editorOriginal) {
+      editingSlot.dataset.posX = editorOriginal.posX;
+      editingSlot.dataset.posY = editorOriginal.posY;
+      editingSlot.dataset.zoom = editorOriginal.zoom;
+      editingSlot.dataset.fit = editorOriginal.fit;
+      applyImageSettings(editingSlot);
+    }
+
+    cropEditor.classList.remove('open');
+    cropEditor.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+    editingSlot = null;
+    editorOriginal = null;
+    editorImage.removeAttribute('src');
+  }
+
+  [cropX, cropY, cropZoom, cardFit].forEach(control => {
+    control.addEventListener('input', updateEditorPreview);
+    control.addEventListener('change', updateEditorPreview);
+  });
+
+  editorReset.addEventListener('click', () => {
+    cropX.value = '50';
+    cropY.value = '50';
+    cropZoom.value = '1';
+    cardFit.value = 'cover';
+    updateEditorPreview();
+  });
+
+  editorCancel.addEventListener('click', () => closeCropEditor(false));
+  editorDone.addEventListener('click', () => closeCropEditor(true));
+
+  cropEditor.addEventListener('click', (event) => {
+    if (event.target === cropEditor) closeCropEditor(false);
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && cropEditor.classList.contains('open')) {
+      closeCropEditor(false);
+    }
+    if (event.key === 'Escape' && printingEditor.classList.contains('open')) {
+      closePrintingEditor();
+    }
+  });
+
+
+
+  toggleSettingsButton.addEventListener('click', () => {
+    const collapsed = document.body.classList.toggle('settings-collapsed');
+    toggleSettingsButton.textContent = collapsed ? 'Show settings' : 'Hide settings';
+  });
+
+  function getCardFaceImage(card, faceIndex = 0) {
+    if (card.image_uris) {
+      return {
+        url: card.image_uris.normal || card.image_uris.large || card.image_uris.png,
+        hires: card.image_uris.png || card.image_uris.large || card.image_uris.normal,
+        label: card.name,
+        faceIndex: 0
+      };
+    }
+    const faces = (card.card_faces || []).filter(face => face.image_uris);
+    const face = faces[faceIndex] || faces[0];
+    if (!face) return null;
+    return {
+      url: face.image_uris.normal || face.image_uris.large || face.image_uris.png,
+      hires: face.image_uris.png || face.image_uris.large || face.image_uris.normal,
+      label: face.name || card.name,
+      faceIndex
+    };
+  }
+
+
+  async function imageUrlToUsableSource(url) {
+    // Prefer embedding the image as a data URL so it remains printable even if
+    // the remote image later becomes unavailable. A cross-origin fetch can still
+    // fail — most often when the browser has already cached the same URL as a
+    // non-CORS response from an <img> preview — so fall back to using the remote
+    // URL directly, which always works for display and printing.
+    try {
+      const response = await fetch(url, { mode: 'cors', referrerPolicy: 'no-referrer' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const blob = await response.blob();
+
+      return await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Could not read the downloaded image.'));
+        reader.readAsDataURL(blob);
+      });
+    } catch (fetchError) {
+      await new Promise((resolve, reject) => {
+        const testImage = new Image();
+        testImage.onload = resolve;
+        testImage.onerror = () => reject(new Error(`The image could not be loaded: ${fetchError.message}`));
+        testImage.crossOrigin = 'anonymous';
+        testImage.referrerPolicy = 'no-referrer';
+        testImage.src = url;
+      });
+      return url;
+    }
+  }
+
+  function reserveNextSlot() {
+    let slot = workspace.querySelector('.slot:not(.filled):not(.reserved)');
+    if (!slot) {
+      addPage();
+      slot = workspace.querySelector('.slot:not(.filled):not(.reserved)');
+    }
+    if (slot) slot.classList.add('reserved', 'loading');
+    return slot;
+  }
+
+  function releaseReservedSlot(slot) {
+    if (!slot) return;
+    slot.classList.remove('reserved', 'loading');
+  }
+
+  async function replaceSlotWithCard(slot, card, faceIndex = 0) {
+    const image = getCardFaceImage(card, faceIndex);
+    if (!image) throw new Error('No printable image is available for this card.');
+
+    slot.classList.add('loading');
+    const imageSource = await imageUrlToUsableSource(image.url);
+
+    const existing = slot.querySelector('img');
+    if (existing) existing.remove();
+
+    const img = document.createElement('img');
+    img.src = imageSource;
+    img.alt = image.label;
+    slot.dataset.posX = '50';
+    slot.dataset.posY = '50';
+    slot.dataset.zoom = '1';
+    slot.dataset.fit = 'default';
+    if (image.hires) slot.dataset.hires = image.hires; else delete slot.dataset.hires;
+    slot.cardData = { ...card, selectedFaceIndex: image.faceIndex };
+    slot.classList.toggle('double-faced', Array.isArray(card.card_faces) && card.card_faces.some(face => face.image_uris));
+    slot.prepend(img);
+    applyImageSettings(slot);
+    slot.classList.add('filled');
+    slot.classList.remove('loading', 'reserved');
+    updatePageState(slot.closest('.page'));
+  }
+
+  async function addOtherFaceToNextSlot(slot) {
+    const card = slot.cardData;
+    const faces = (card?.card_faces || []).filter(face => face.image_uris);
+    if (faces.length < 2) return;
+
+    const currentFace = Number(card.selectedFaceIndex || 0);
+    const otherFace = currentFace === 0 ? 1 : 0;
+    let target = firstEmptySlot();
+    if (!target) {
+      addPage();
+      target = firstEmptySlot();
+    }
+    await replaceSlotWithCard(target, card, otherFace);
+  }
+
+  async function openPrintingEditor(slot) {
+    if (!slot.cardData?.name) return;
+
+    printingSlot = slot;
+    printingGrid.innerHTML = '';
+    dfcActions.innerHTML = '';
+    printingEditorSubtitle.textContent = `Loading printings for ${slot.cardData.name}…`;
+    printingEditor.classList.add('open');
+    printingEditor.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+
+    const faces = (slot.cardData.card_faces || []).filter(face => face.image_uris);
+    if (faces.length > 1) {
+      const switchFace = document.createElement('button');
+      switchFace.type = 'button';
+      switchFace.textContent = 'Switch displayed face';
+      switchFace.addEventListener('click', async () => {
+        const nextFace = Number(slot.cardData.selectedFaceIndex || 0) === 0 ? 1 : 0;
+        await replaceSlotWithCard(slot, slot.cardData, nextFace);
+        closePrintingEditor();
+      });
+
+      const addBack = document.createElement('button');
+      addBack.type = 'button';
+      addBack.textContent = 'Add other face to next slot';
+      addBack.addEventListener('click', async () => {
+        await addOtherFaceToNextSlot(slot);
+        closePrintingEditor();
+      });
+
+      dfcActions.append(switchFace, addBack);
+    }
+
+    try {
+      const query = `!"${slot.cardData.name}"`;
+      const response = await fetch(`https://api.scryfall.com/cards/search?q=${encodeURIComponent(query)}&unique=prints&order=released&dir=desc`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.details || `Search failed (${response.status})`);
+
+      printingEditorSubtitle.textContent = `${data.total_cards || data.data.length} printings found. Select one to replace this card image.`;
+
+      data.data.forEach(card => {
+        const faceIndex = Number(slot.cardData.selectedFaceIndex || 0);
+        const image = getCardFaceImage(card, faceIndex);
+        if (!image) return;
+
+        const item = document.createElement('div');
+        item.className = 'printing-card';
+
+        const preview = document.createElement('img');
+        // Load previews as CORS requests so the cached copy can also be read
+        // back by fetch() when this printing is chosen.
+        preview.crossOrigin = 'anonymous';
+        preview.src = image.url;
+        preview.alt = image.label;
+        preview.loading = 'lazy';
+
+        const title = document.createElement('strong');
+        title.textContent = card.set_name || card.set.toUpperCase();
+
+        const details = document.createElement('small');
+        details.textContent = `${card.set.toUpperCase()} #${card.collector_number}${card.released_at ? ` · ${card.released_at}` : ''}`;
+
+        const choose = document.createElement('button');
+        choose.type = 'button';
+        choose.textContent = 'Use this printing';
+        choose.addEventListener('click', async () => {
+          choose.disabled = true;
+          choose.textContent = 'Loading…';
+          try {
+            await replaceSlotWithCard(slot, card, faceIndex);
+            closePrintingEditor();
+          } catch (error) {
+            slot.classList.remove('loading');
+            printingEditorSubtitle.textContent = `Could not swap printing: ${error.message}`;
+            choose.disabled = false;
+            choose.textContent = 'Use this printing';
+          }
+        });
+
+        item.append(preview, title, details, choose);
+        printingGrid.appendChild(item);
+      });
+    } catch (error) {
+      printingEditorSubtitle.textContent = `Could not load printings: ${error.message}`;
+    }
+  }
+
+  function closePrintingEditor() {
+    printingEditor.classList.remove('open');
+    printingEditor.setAttribute('aria-hidden', 'true');
+    printingGrid.innerHTML = '';
+    dfcActions.innerHTML = '';
+    printingSlot = null;
+    document.body.style.overflow = '';
+  }
+
+  printingEditorClose.addEventListener('click', closePrintingEditor);
+  printingEditor.addEventListener('click', event => {
+    if (event.target === printingEditor) closePrintingEditor();
+  });
+
+  function getScryfallFaces(card) {
+    if (card.image_uris) {
+      return [{
+        label: card.name,
+        normal: card.image_uris.normal || card.image_uris.large || card.image_uris.png,
+        large: card.image_uris.large || card.image_uris.png || card.image_uris.normal,
+        hires: card.image_uris.png || card.image_uris.large || card.image_uris.normal
+      }];
+    }
+    return (card.card_faces || []).filter(face => face.image_uris).map(face => ({
+      label: face.name,
+      normal: face.image_uris.normal || face.image_uris.large || face.image_uris.png,
+      large: face.image_uris.large || face.image_uris.png || face.image_uris.normal,
+      hires: face.image_uris.png || face.image_uris.large || face.image_uris.normal
+    }));
+  }
+
+  async function addScryfallImage(url, filename, card = null, faceIndex = 0, hiresUrl = null) {
+    let slot = firstEmptySlot();
+    if (!slot) {
+      addPage();
+      slot = firstEmptySlot();
+    }
+
+    scryfallStatus.textContent = `Loading ${filename}…`;
+
+    try {
+      const source = await imageUrlToUsableSource(url);
+      await placeImageSourceInSlot(source, filename, card, faceIndex, slot, hiresUrl);
+      scryfallStatus.textContent = `${filename} added to the next empty slot.`;
+    } catch (error) {
+      scryfallStatus.textContent = `Could not load that image: ${error.message}`;
+    }
+  }
+
+  function renderScryfallResults(cards) {
+    scryfallResults.innerHTML = '';
+
+    cards.slice(0, 20).forEach(card => {
+      getScryfallFaces(card).forEach((face, faceIndex) => {
+        const item = document.createElement('article');
+        item.className = 'scryfall-result';
+
+        const preview = document.createElement('img');
+        preview.crossOrigin = 'anonymous';
+        preview.src = face.normal;
+        preview.alt = face.label;
+        preview.loading = 'lazy';
+
+        const name = document.createElement('div');
+        name.className = 'scryfall-result-name';
+        name.textContent = face.label;
+
+        const set = document.createElement('div');
+        set.className = 'scryfall-result-set';
+        set.textContent = `${card.set_name || ''} ${card.collector_number ? `#${card.collector_number}` : ''}`.trim();
+
+        const actions = document.createElement('div');
+        actions.className = 'scryfall-result-actions';
+
+        const addButton = document.createElement('button');
+        addButton.type = 'button';
+        addButton.textContent = 'Add to print page';
+        addButton.addEventListener('click', () => addScryfallImage(face.normal || face.large, `${face.label}.jpg`, card, faceIndex, face.hires));
+
+        const downloadLink = document.createElement('a');
+        downloadLink.href = face.large || face.normal;
+        downloadLink.target = '_blank';
+        downloadLink.rel = 'noopener noreferrer';
+        downloadLink.textContent = 'Open / download JPG';
+
+        actions.append(addButton, downloadLink);
+        item.append(preview, name, set, actions);
+        scryfallResults.appendChild(item);
+      });
+    });
+  }
+
+  async function searchScryfall() {
+    const query = scryfallQuery.value.trim();
+    if (!query) {
+      scryfallStatus.textContent = 'Enter a card name or Scryfall search.';
+      return;
+    }
+
+    if (scryfallAbortController) scryfallAbortController.abort();
+    scryfallAbortController = new AbortController();
+
+    scryfallSearchButton.disabled = true;
+    scryfallStatus.textContent = `Searching Scryfall for “${query}”…`;
+    scryfallResults.innerHTML = '';
+
+    try {
+      const endpoint = `https://api.scryfall.com/cards/search?q=${encodeURIComponent(query)}&unique=prints&order=released&dir=desc`;
+      const response = await fetch(endpoint, {
+        signal: scryfallAbortController.signal,
+        headers: { Accept: 'application/json' }
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.details || `Search failed (${response.status})`);
+
+      const cards = Array.isArray(data.data) ? data.data : [];
+      renderScryfallResults(cards);
+      scryfallStatus.textContent = cards.length
+        ? `Showing ${Math.min(cards.length, 20)} matching printings.`
+        : 'No matching cards found.';
+    } catch (error) {
+      if (error.name !== 'AbortError') {
+        scryfallStatus.textContent = `Search failed: ${error.message}`;
+      }
+    } finally {
+      scryfallSearchButton.disabled = false;
+    }
+  }
+
+  scryfallSearchButton.addEventListener('click', searchScryfall);
+  scryfallQuery.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      searchScryfall();
+    }
+  });
+  scryfallClearButton.addEventListener('click', () => {
+    if (scryfallAbortController) scryfallAbortController.abort();
+    scryfallQuery.value = '';
+    scryfallResults.innerHTML = '';
+    scryfallStatus.textContent = '';
+  });
+
+
+  function parseMoxfieldDeckList(text) {
+    const entries = [];
+    const skipped = [];
+    const sectionHeaders = new Set([
+      'commander', 'commanders', 'companion', 'companions',
+      'mainboard', 'main deck', 'deck', 'sideboard', 'maybeboard',
+      'considering', 'tokens'
+    ]);
+
+    for (const rawLine of text.split(/\r?\n/)) {
+      let line = rawLine.trim();
+      if (!line || line.startsWith('//') || line.startsWith('#')) continue;
+      if (sectionHeaders.has(line.toLowerCase()) || /^\[[^\]]+\]$/.test(line)) continue;
+
+      // Remove common Moxfield suffixes, such as *F*, *E*, foil labels and prices.
+      line = line.replace(/\s+\*[A-Za-z0-9]+\*\s*$/g, '').trim();
+      line = line.replace(/\s+\$[\d,.]+(?:\.\d{2})?\s*$/g, '').trim();
+
+      // Expected formats:
+      // 1 Sol Ring
+      // 1 Sol Ring (CMM) 396
+      // 1x Sol Ring (CMM) 396
+      const quantityMatch = line.match(/^(\d+)\s*[xX]?\s+(.+)$/);
+      if (!quantityMatch) {
+        skipped.push(rawLine);
+        continue;
+      }
+
+      const quantity = Math.max(1, Number(quantityMatch[1]));
+      let remainder = quantityMatch[2].trim();
+
+      let set = null;
+      let collectorNumber = null;
+
+      const printingMatch = remainder.match(/\s+\(([A-Za-z0-9_]+)\)\s+([A-Za-z0-9★\-]+)\s*$/);
+      if (printingMatch) {
+        set = printingMatch[1].toLowerCase();
+        collectorNumber = printingMatch[2];
+        remainder = remainder.slice(0, printingMatch.index).trim();
+      } else {
+        const setOnlyMatch = remainder.match(/\s+\(([A-Za-z0-9_]+)\)\s*$/);
+        if (setOnlyMatch) {
+          set = setOnlyMatch[1].toLowerCase();
+          remainder = remainder.slice(0, setOnlyMatch.index).trim();
+        }
+      }
+
+      // Strip Moxfield tags such as ^Have,#Category after the card data.
+      remainder = remainder.replace(/\s+\^[^\s]+.*$/g, '').trim();
+
+      if (!remainder) {
+        skipped.push(rawLine);
+        continue;
+      }
+
+      entries.push({
+        quantity,
+        name: remainder,
+        set,
+        collectorNumber,
+        raw: rawLine
+      });
+    }
+
+    return { entries, skipped };
+  }
+
+  function chunkArray(items, size) {
+    const chunks = [];
+    for (let index = 0; index < items.length; index += size) {
+      chunks.push(items.slice(index, index + size));
+    }
+    return chunks;
+  }
+
+  class BatchLookupUnavailable extends Error {
+    constructor(message) {
+      super(message);
+      this.name = 'BatchLookupUnavailable';
+    }
+  }
+
+  function delay(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  // Every lowercase name a card can be referred to in a deck list: the full
+  // name, each half of a "front // back" name, and each face name.
+  function cardNameVariants(card) {
+    const names = new Set();
+    const add = value => {
+      if (typeof value === 'string' && value.trim()) names.add(value.trim().toLowerCase());
+    };
+
+    add(card.name);
+    if (typeof card.name === 'string' && card.name.includes('//')) {
+      card.name.split('//').forEach(add);
+    }
+    (card.card_faces || []).forEach(face => add(face.name));
+
+    return [...names];
+  }
+
+  // Plain GET lookups. These are CORS-simple requests, so no preflight is sent
+  // and they work even when the page is opened straight from the file system.
+  async function lookupSingleCard(identifier) {
+    const urls = [];
+
+    if (identifier.set && identifier.collector_number) {
+      urls.push(`https://api.scryfall.com/cards/${encodeURIComponent(identifier.set)}/${encodeURIComponent(identifier.collector_number)}`);
+    }
+    if (identifier.name && identifier.set) {
+      urls.push(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(identifier.name)}&set=${encodeURIComponent(identifier.set)}`);
+    }
+    if (identifier.name) {
+      urls.push(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(identifier.name)}`);
+      urls.push(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(identifier.name)}`);
+    }
+
+    for (const url of urls) {
+      const response = await fetch(url);
+      if (response.status === 404) continue;
+      const data = await response.json();
+      if (response.ok && data.object === 'card') return data;
+    }
+
+    return null;
+  }
+
+  async function fetchDeckCardsIndividually(uniqueItems, onProgress) {
+    const foundByKey = new Map();
+    const missing = [];
+
+    for (let index = 0; index < uniqueItems.length; index += 1) {
+      const item = uniqueItems[index];
+      if (onProgress) onProgress(index + 1, uniqueItems.length);
+
+      try {
+        const card = await lookupSingleCard(item.identifier);
+        if (card) foundByKey.set(item.entry.lookupKey, card);
+        else missing.push(item.identifier);
+      } catch (error) {
+        missing.push(item.identifier);
+      }
+
+      // Scryfall asks for 50–100 ms between requests.
+      if (index < uniqueItems.length - 1) await delay(110);
+    }
+
+    return { foundByKey, missing };
+  }
+
+  async function fetchDeckCardsFromScryfall(entries) {
+    // Scryfall's collection endpoint accepts up to 75 identifiers per request.
+    const uniqueMap = new Map();
+
+    entries.forEach(entry => {
+      const usePrinting = preferListedPrinting.checked && entry.set;
+      const key = usePrinting
+        ? `${entry.name.toLowerCase()}|${entry.set}|${entry.collectorNumber || ''}`
+        : entry.name.toLowerCase();
+
+      if (!uniqueMap.has(key)) {
+        const identifier = usePrinting && entry.collectorNumber
+          ? { set: entry.set, collector_number: entry.collectorNumber }
+          : usePrinting
+            ? { name: entry.name, set: entry.set }
+            : { name: entry.name };
+
+        uniqueMap.set(key, { identifier, entry });
+      }
+      entry.lookupKey = key;
+    });
+
+    const uniqueItems = [...uniqueMap.values()];
+    const foundByKey = new Map();
+    const missing = [];
+
+    try {
+      for (const group of chunkArray(uniqueItems, 75)) {
+        let response;
+        try {
+          response = await fetch('https://api.scryfall.com/cards/collection', {
+            method: 'POST',
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ identifiers: group.map(item => item.identifier) })
+          });
+        } catch (networkError) {
+          // The batch endpoint is a POST with a JSON content type, so the
+          // browser must first send a CORS preflight request. Opening this file
+          // directly from disk gives the page a "null" origin and that
+          // preflight is rejected, which surfaces as "Failed to fetch". Every
+          // other request in this app is a plain GET, so fall back to looking
+          // cards up one at a time — slower, but it works from a local file.
+          throw new BatchLookupUnavailable(networkError.message);
+        }
+
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.details || `Scryfall collection request failed (${response.status})`);
+        }
+
+        // Match returned cards by the original group order where possible.
+        const returned = Array.isArray(data.data) ? data.data : [];
+        returned.forEach(card => {
+          // Deck lists usually name a double-faced card by its front face only
+          // ("Ojer Axonil, Deepest Might"), while Scryfall returns the combined
+          // name ("Ojer Axonil, Deepest Might // Temple of Power"). Match on any
+          // of the names the card answers to.
+          const nameVariants = cardNameVariants(card);
+
+          nameVariants.forEach(variant => {
+            const exactPrintingKey = card.set && card.collector_number
+              ? `${variant}|${card.set.toLowerCase()}|${card.collector_number}`
+              : null;
+            const setKey = card.set ? `${variant}|${card.set.toLowerCase()}|` : null;
+
+            if (exactPrintingKey && uniqueMap.has(exactPrintingKey)) foundByKey.set(exactPrintingKey, card);
+            if (setKey && uniqueMap.has(setKey)) foundByKey.set(setKey, card);
+            if (uniqueMap.has(variant)) foundByKey.set(variant, card);
+          });
+
+          // Fallback: find a matching requested identifier.
+          group.forEach(item => {
+            if (foundByKey.has(item.entry.lookupKey)) return;
+            const identifier = item.identifier;
+            const nameMatches = identifier.name && nameVariants.includes(identifier.name.toLowerCase());
+            const setMatches = !identifier.set || identifier.set.toLowerCase() === card.set.toLowerCase();
+            const collectorMatches = !identifier.collector_number || String(identifier.collector_number) === String(card.collector_number);
+            if ((nameMatches && setMatches) || (identifier.set && identifier.collector_number && setMatches && collectorMatches)) {
+              foundByKey.set(item.entry.lookupKey, card);
+            }
+          });
+        });
+
+        (data.not_found || []).forEach(identifier => missing.push(identifier));
+      }
+    } catch (error) {
+      if (!(error instanceof BatchLookupUnavailable)) throw error;
+
+      // Local-file fallback: one plain GET per unique card.
+      return await fetchDeckCardsIndividually(uniqueItems, (done, total) => {
+        deckImportStatus.textContent = `Fast batch lookup is blocked when this page runs from a local file, so cards are being looked up one at a time: ${done} of ${total}…`;
+      });
+    }
+
+    return { foundByKey, missing };
+  }
+
+  function getPreferredCardImage(card) {
+    if (card.image_uris) {
+      return {
+        url: card.image_uris.normal || card.image_uris.large || card.image_uris.png,
+        hires: card.image_uris.png || card.image_uris.large || card.image_uris.normal,
+        label: card.name,
+        faceIndex: 0
+      };
+    }
+
+    const face = (card.card_faces || []).find(cardFace => cardFace.image_uris);
+    if (face) {
+      return {
+        url: face.image_uris.normal || face.image_uris.large || face.image_uris.png,
+        hires: face.image_uris.png || face.image_uris.large || face.image_uris.normal,
+        label: face.name || card.name,
+        faceIndex: 0
+      };
+    }
+
+    return null;
+  }
+
+  async function placeImageSourceInSlot(dataUrl, label, card = null, faceIndex = 0, reservedSlot = null, hiresUrl = null) {
+    let slot = reservedSlot || reserveNextSlot();
+    if (!slot) throw new Error('No empty print slot is available.');
+
+    const existing = slot.querySelector('img');
+    if (existing) existing.remove();
+
+    const img = document.createElement('img');
+    img.src = dataUrl;
+    img.alt = label;
+    slot.dataset.posX = '50';
+    slot.dataset.posY = '50';
+    slot.dataset.zoom = '1';
+    slot.dataset.fit = 'default';
+    if (hiresUrl) slot.dataset.hires = hiresUrl; else delete slot.dataset.hires;
+    slot.cardData = card ? { ...card, selectedFaceIndex: faceIndex } : null;
+    slot.classList.toggle('double-faced', !!(card && Array.isArray(card.card_faces) && card.card_faces.some(face => face.image_uris)));
+    slot.prepend(img);
+    applyImageSettings(slot);
+    slot.classList.add('filled');
+    releaseReservedSlot(slot);
+    updatePageState(slot.closest('.page'));
+  }
+
+  async function importMoxfieldDeckList() {
+    const parsed = parseMoxfieldDeckList(deckListInput.value);
+    if (!parsed.entries.length) {
+      deckImportStatus.textContent = 'No card lines were recognised. Use Moxfield text format such as: 1 Sol Ring (CMM) 396';
+      return;
+    }
+
+    const totalCards = parsed.entries.reduce((sum, entry) => sum + entry.quantity, 0);
+    importDeckButton.disabled = true;
+    deckImportStatus.textContent = `Reading ${parsed.entries.length} lines and ${totalCards} total cards…`;
+
+    try {
+      if (clearBeforeImport.checked) {
+        document.querySelectorAll('.slot').forEach(removeImage);
+        // Keep one page and remove surplus blank pages.
+        const pages = [...workspace.querySelectorAll('.page')];
+        pages.slice(1).forEach(page => page.remove());
+        if (!workspace.querySelector('.page')) addPage();
+        renumberPages();
+      }
+
+      const { foundByKey } = await fetchDeckCardsFromScryfall(parsed.entries);
+      const jobs = [];
+      const unresolved = [];
+
+      parsed.entries.forEach(entry => {
+        const card = foundByKey.get(entry.lookupKey);
+        const image = card ? getPreferredCardImage(card) : null;
+
+        if (!image) {
+          unresolved.push(entry.name);
+          return;
+        }
+
+        for (let copy = 0; copy < entry.quantity; copy += 1) {
+          jobs.push({ url: image.url, hires: image.hires, label: image.label, card, faceIndex: image.faceIndex || 0 });
+        }
+      });
+
+      const requiredSlots = document.querySelectorAll('.slot:not(.filled)').length;
+      const extraCards = Math.max(0, jobs.length - requiredSlots);
+      const extraPages = Math.ceil(extraCards / 9);
+      for (let i = 0; i < extraPages; i += 1) addPage();
+
+      let completed = 0;
+      const errors = [];
+
+      // Reserve every destination slot before any downloads begin. This prevents
+      // concurrent downloads from selecting and overwriting the same empty slot.
+      const reservedJobs = jobs.map(job => ({
+        ...job,
+        slot: reserveNextSlot()
+      }));
+
+      const queue = [...reservedJobs];
+      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+        while (queue.length) {
+          const job = queue.shift();
+          try {
+            if (!job.slot) throw new Error('Could not reserve a print slot.');
+            const source = await imageUrlToUsableSource(job.url);
+            await placeImageSourceInSlot(source, job.label, job.card, job.faceIndex, job.slot, job.hires);
+          } catch (error) {
+            releaseReservedSlot(job.slot);
+            errors.push(`${job.label}: ${error.message}`);
+          } finally {
+            completed += 1;
+            deckImportStatus.textContent = `Importing cards: ${completed}/${jobs.length}…`;
+          }
+        }
+      });
+
+      await Promise.all(workers);
+
+      const filledCount = document.querySelectorAll('.slot.filled').length;
+      const importedCount = completed - errors.length;
+      const messages = [`Imported ${importedCount} of ${jobs.length} card images. ${filledCount} print slots are currently filled.`];
+      if (unresolved.length) messages.push(`Not found: ${[...new Set(unresolved)].join(', ')}`);
+      if (errors.length) messages.push(`${errors.length} image download(s) failed.`);
+      if (parsed.skipped.length) messages.push(`${parsed.skipped.length} unrecognised line(s) were skipped.`);
+      deckImportStatus.textContent = messages.join('\n');
+    } catch (error) {
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      deckImportStatus.textContent = offline
+        ? 'Deck import failed: this computer appears to be offline. Scryfall is needed to look the cards up.'
+        : `Deck import failed: ${error.message}`;
+    } finally {
+      importDeckButton.disabled = false;
+    }
+  }
+
+  importDeckButton.addEventListener('click', importMoxfieldDeckList);
+  clearDeckTextButton.addEventListener('click', () => {
+    deckListInput.value = '';
+    deckImportStatus.textContent = '';
+    deckListInput.focus();
+  });
+
+  function firstEmptySlot() {
+    return workspace.querySelector('.slot:not(.filled)');
+  }
+
+  function ensureEmptySlot() {
+    let slot = firstEmptySlot();
+    if (!slot) {
+      addPage();
+      slot = firstEmptySlot();
+    }
+    return slot;
+  }
+
+  bulkUpload.addEventListener('change', () => {
+    const files = Array.from(bulkUpload.files || []).filter(f => f.type.startsWith('image/'));
+    files.forEach(file => setImage(ensureEmptySlot(), file));
+    bulkUpload.value = '';
+  });
+
+  fitMode.addEventListener('change', () => {
+    document.body.classList.toggle('fit-cover', fitMode.value === 'cover');
+    document.body.classList.toggle('fit-contain', fitMode.value === 'contain');
+    document.querySelectorAll('.slot.filled').forEach(slot => {
+      if ((slot.dataset.fit || 'default') === 'default') applyImageSettings(slot);
+    });
+  });
+
+  sizeMode.addEventListener('change', () => {
+    document.body.classList.toggle('true-size', sizeMode.value === 'true');
+  });
+
+  hideEmpty.addEventListener('change', () => {
+    document.body.classList.toggle('hide-empty', hideEmpty.checked);
+  });
+
+  function updatePageState(page) {
+    if (!page) return;
+    const hasImage = !!page.querySelector('.slot.filled');
+    page.classList.toggle('empty', !hasImage);
+  }
+
+  function clearAll() {
+    if (!confirm('Clear all card images from the template?')) return;
+    document.querySelectorAll('.slot').forEach(removeImage);
+  }
+
+  // ---------- High-quality PDF export ----------
+  const downloadPdfButton = document.getElementById('downloadPdfButton');
+  const pdfEditor = document.getElementById('pdfEditor');
+  const pdfPreviewImage = document.getElementById('pdfPreviewImage');
+  const pdfContrast = document.getElementById('pdfContrast');
+  const pdfSaturation = document.getElementById('pdfSaturation');
+  const pdfBrightness = document.getElementById('pdfBrightness');
+  const pdfContrastValue = document.getElementById('pdfContrastValue');
+  const pdfSaturationValue = document.getElementById('pdfSaturationValue');
+  const pdfBrightnessValue = document.getElementById('pdfBrightnessValue');
+  const pdfQuality = document.getElementById('pdfQuality');
+  const pdfLayout = document.getElementById('pdfLayout');
+  const pdfCutLines = document.getElementById('pdfCutLines');
+  const pdfCutStyle = document.getElementById('pdfCutStyle');
+  const pdfCompact = document.getElementById('pdfCompact');
+  const pdfStatus = document.getElementById('pdfStatus');
+  const pdfReset = document.getElementById('pdfReset');
+  const pdfClose = document.getElementById('pdfClose');
+  const pdfGenerate = document.getElementById('pdfGenerate');
+
+  let jsPdfPromise = null;
+
+  function loadJsPdf() {
+    if (window.jspdf && window.jspdf.jsPDF) return Promise.resolve(window.jspdf.jsPDF);
+    if (!jsPdfPromise) {
+      jsPdfPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+        script.onload = () => {
+          if (window.jspdf && window.jspdf.jsPDF) resolve(window.jspdf.jsPDF);
+          else reject(new Error('The PDF library did not initialise.'));
+        };
+        script.onerror = () => {
+          jsPdfPromise = null;
+          reject(new Error('Could not load the PDF library — check your internet connection.'));
+        };
+        document.head.appendChild(script);
+      });
+    }
+    return jsPdfPromise;
+  }
+
+  function pdfFilterString() {
+    return `brightness(${pdfBrightness.value}%) contrast(${pdfContrast.value}%) saturate(${pdfSaturation.value}%)`;
+  }
+
+  function updatePdfPreview() {
+    pdfContrastValue.value = `${pdfContrast.value}%`;
+    pdfSaturationValue.value = `${pdfSaturation.value}%`;
+    pdfBrightnessValue.value = `${pdfBrightness.value}%`;
+    pdfPreviewImage.style.filter = pdfFilterString();
+  }
+
+  [pdfContrast, pdfSaturation, pdfBrightness].forEach(control => {
+    control.addEventListener('input', updatePdfPreview);
+    control.addEventListener('change', updatePdfPreview);
+  });
+
+  pdfReset.addEventListener('click', () => {
+    pdfContrast.value = '100';
+    pdfSaturation.value = '100';
+    pdfBrightness.value = '100';
+    updatePdfPreview();
+  });
+
+  function openPdfEditor() {
+    const firstFilled = document.querySelector('.slot.filled img');
+    if (!firstFilled) {
+      alert('Add at least one card image before downloading a PDF.');
+      return;
+    }
+    pdfPreviewImage.src = firstFilled.src;
+    pdfStatus.textContent = '';
+    updatePdfPreview();
+    pdfEditor.classList.add('open');
+    pdfEditor.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closePdfEditor() {
+    pdfEditor.classList.remove('open');
+    pdfEditor.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+  }
+
+  downloadPdfButton.addEventListener('click', openPdfEditor);
+  pdfClose.addEventListener('click', closePdfEditor);
+  pdfEditor.addEventListener('click', event => {
+    if (event.target === pdfEditor) closePdfEditor();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && pdfEditor.classList.contains('open') && !pdfGenerate.disabled) {
+      closePdfEditor();
+    }
+  });
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Could not read the downloaded image.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function loadPdfImage(src) {
+    const remote = src && !src.startsWith('data:');
+    if (remote) {
+      try {
+        const response = await fetch(src, { mode: 'cors', referrerPolicy: 'no-referrer' });
+        if (response.ok) src = await blobToDataUrl(await response.blob());
+      } catch (error) {
+        // Fall back to loading the remote URL directly below.
+      }
+    }
+    return await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('The card image could not be loaded.'));
+      // Required so a remote image can still be drawn into the export canvas
+      // without tainting it, which would block the PDF from being produced.
+      if (!src.startsWith('data:')) img.crossOrigin = 'anonymous';
+      img.referrerPolicy = 'no-referrer';
+      img.src = src;
+    });
+  }
+
+  const canvasFilterSupported = (() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    return typeof ctx.filter === 'string';
+  })();
+
+  function applyPixelFilters(ctx, width, height, brightness, contrast, saturation) {
+    // Fallback for browsers without canvas filter support (matches CSS filter maths).
+    const imageData = ctx.getImageData(0, 0, width, height);
+    const d = imageData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      let r = d[i] * brightness;
+      let g = d[i + 1] * brightness;
+      let b = d[i + 2] * brightness;
+      r = (r - 127.5) * contrast + 127.5;
+      g = (g - 127.5) * contrast + 127.5;
+      b = (b - 127.5) * contrast + 127.5;
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      r = lum + (r - lum) * saturation;
+      g = lum + (g - lum) * saturation;
+      b = lum + (b - lum) * saturation;
+      d[i] = r < 0 ? 0 : r > 255 ? 255 : r;
+      d[i + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+      d[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+    }
+    ctx.putImageData(imageData, 0, 0);
+  }
+
+  async function renderCardForPdf(slot, pxW, pxH, radiusPx) {
+    const displayImg = slot.querySelector('img');
+    let img;
+    try {
+      img = await loadPdfImage(slot.dataset.hires || displayImg.src);
+    } catch (error) {
+      // High-resolution download failed; fall back to the displayed image.
+      img = await loadPdfImage(displayImg.src);
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = pxW;
+    canvas.height = pxH;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, pxW, pxH);
+
+    ctx.save();
+    const r = Math.min(radiusPx, pxW / 2, pxH / 2);
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(0, 0, pxW, pxH, r);
+    } else {
+      ctx.moveTo(r, 0);
+      ctx.arcTo(pxW, 0, pxW, pxH, r);
+      ctx.arcTo(pxW, pxH, 0, pxH, r);
+      ctx.arcTo(0, pxH, 0, 0, r);
+      ctx.arcTo(0, 0, pxW, 0, r);
+      ctx.closePath();
+    }
+    ctx.clip();
+
+    // Replicate the on-screen object-fit / object-position / zoom settings.
+    const fit = resolvedFit(slot);
+    const posX = Number(slot.dataset.posX || 50);
+    const posY = Number(slot.dataset.posY || 50);
+    const zoom = Number(slot.dataset.zoom || 1);
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    const scale = (fit === 'contain' ? Math.min : Math.max)(pxW / iw, pxH / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    const ox = (pxW - dw) * (posX / 100);
+    const oy = (pxH - dh) * (posY / 100);
+
+    const brightness = Number(pdfBrightness.value) / 100;
+    const contrast = Number(pdfContrast.value) / 100;
+    const saturation = Number(pdfSaturation.value) / 100;
+    const hasFilter = brightness !== 1 || contrast !== 1 || saturation !== 1;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (hasFilter && canvasFilterSupported) ctx.filter = pdfFilterString();
+    ctx.translate(pxW / 2, pxH / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-pxW / 2, -pxH / 2);
+    ctx.drawImage(img, ox, oy, dw, dh);
+    ctx.restore();
+
+    if (hasFilter && !canvasFilterSupported) applyPixelFilters(ctx, pxW, pxH, brightness, contrast, saturation);
+
+    return canvas.toDataURL('image/jpeg', 0.92);
+  }
+
+  function buildPdfSheets() {
+    // Returns an array of sheets; each sheet is an array of 9 entries (slot or null).
+    const pages = [...workspace.querySelectorAll('.page')].filter(page => page.querySelector('.slot.filled'));
+
+    if (pdfCompact.checked) {
+      const filled = [...workspace.querySelectorAll('.slot.filled')];
+      const sheets = [];
+      for (let i = 0; i < filled.length; i += 9) {
+        const sheet = filled.slice(i, i + 9);
+        while (sheet.length < 9) sheet.push(null);
+        sheets.push(sheet);
+      }
+      return sheets;
+    }
+
+    return pages.map(page => [...page.querySelectorAll('.slot')]
+      .map(slot => (slot.classList.contains('filled') ? slot : null)));
+  }
+
+  async function generatePdf() {
+    const sheets = buildPdfSheets();
+    if (!sheets.length) {
+      pdfStatus.textContent = 'Add at least one card image first.';
+      return;
+    }
+
+    pdfGenerate.disabled = true;
+    pdfClose.disabled = true;
+    pdfStatus.textContent = 'Loading PDF library…';
+
+    try {
+      const JsPdf = await loadJsPdf();
+      const doc = new JsPdf({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+
+      const trueSize = document.body.classList.contains('true-size');
+      const cardW = trueSize ? 63.5 : 63;
+      const cardH = trueSize ? 88.9 : 88;
+
+      const PAGE_W = 210;
+      const PAGE_H = 297;
+      const tight = pdfLayout.value === 'tight';
+      const gap = tight ? 0 : 3;
+      const left = (PAGE_W - (cardW * 3 + gap * 2)) / 2;
+      const top = (PAGE_H - (cardH * 3 + gap * 2)) / 2;
+
+      const dpi = Number(pdfQuality.value) || 300;
+      const pxW = Math.round(cardW / 25.4 * dpi);
+      const pxH = Math.round(cardH / 25.4 * dpi);
+      // Square corners in the tight layout so neighbouring cards share a clean guillotine line.
+      const radiusPx = tight ? 0 : (3.2 / 25.4 * dpi);
+
+      // 1 pt = 1/72 inch = 0.352778 mm.
+      const lineWidthMm = 1 / 72 * 25.4;
+
+      const totalCards = document.querySelectorAll('.slot.filled').length;
+      let done = 0;
+
+      for (let p = 0; p < sheets.length; p++) {
+        if (p > 0) doc.addPage();
+        const sheet = sheets[p];
+        const rects = [];
+
+        for (let i = 0; i < sheet.length; i++) {
+          const slot = sheet[i];
+          if (!slot) continue;
+          done += 1;
+          pdfStatus.textContent = `Rendering card ${done} of ${totalCards} in high resolution…`;
+          const imageData = await renderCardForPdf(slot, pxW, pxH, radiusPx);
+          const x = left + (i % 3) * (cardW + gap);
+          const y = top + Math.floor(i / 3) * (cardH + gap);
+          doc.addImage(imageData, 'JPEG', x, y, cardW, cardH);
+          rects.push({ x, y });
+        }
+
+        // Cut lines are drawn after every image on the sheet so that a later
+        // card cannot paint over the line it shares with its neighbour.
+        if (pdfCutLines.checked && rects.length) {
+          doc.setDrawColor(0, 0, 0);
+          doc.setLineWidth(lineWidthMm);
+
+          if (pdfCutStyle.value === 'grid') {
+            // Every card edge is extended across the white margins to the paper
+            // edge, giving a full-page guillotine alignment grid.
+            const columnEdges = [];
+            const rowEdges = [];
+            for (let c = 0; c < 3; c++) {
+              const x = left + c * (cardW + gap);
+              columnEdges.push(x, x + cardW);
+            }
+            for (let r = 0; r < 3; r++) {
+              const y = top + r * (cardH + gap);
+              rowEdges.push(y, y + cardH);
+            }
+
+            const unique = values => [...new Set(values.map(value => value.toFixed(3)))].map(Number);
+
+            unique(columnEdges).forEach(x => doc.line(x, 0, x, PAGE_H));
+            unique(rowEdges).forEach(y => doc.line(0, y, PAGE_W, y));
+          } else {
+            rects.forEach(rect => doc.rect(rect.x, rect.y, cardW, cardH, 'S'));
+          }
+        }
+      }
+
+      pdfStatus.textContent = 'Saving PDF…';
+      doc.save('mtg-proxies.pdf');
+      pdfStatus.textContent = `Done — ${totalCards} cards on ${sheets.length} sheet(s) at ${dpi} DPI, ${cardW} × ${cardH} mm${tight ? ', packed for guillotine cutting' : ''}. Print at 100% / Actual size.`;
+    } catch (error) {
+      pdfStatus.textContent = `PDF generation failed: ${error.message}`;
+    } finally {
+      pdfGenerate.disabled = false;
+      pdfClose.disabled = false;
+    }
+  }
+
+  pdfGenerate.addEventListener('click', generatePdf);
+
+  // Default to 12 pages: 11 full pages + one final page for a 100-card Commander deck.
+  for (let i = 0; i < 12; i++) addPage();
+</script>
+</body>
+</html>
